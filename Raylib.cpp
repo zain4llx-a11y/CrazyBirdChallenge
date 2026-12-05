@@ -5,7 +5,8 @@
 
 using namespace std;
 
-// Crazy Bird Challenge - Checkpoint 2
+// Crazy Bird Challenge - Checkpoint 3
+// Special Ability: Speed Boost
 
 // Game settings
 struct GameConfig
@@ -20,6 +21,9 @@ struct GameConfig
     float maxPull = 100.0f;
     float birdRadius = 22.0f;
     float shotTimeout = 5.0f;
+
+    // Special ability
+    float boostMultiplier = 1.5f;
 };
 
 // Game states
@@ -48,9 +52,12 @@ class Bird : public GameObject
 private:
     Vector2 position;
     Vector2 velocity;
+
     float radius;
+
     bool flying;
     bool active;
+    bool boostUsed;
 
 public:
     Bird(Vector2 start, float r)
@@ -58,8 +65,10 @@ public:
         position = start;
         velocity = { 0, 0 };
         radius = r;
+
         flying = false;
         active = true;
+        boostUsed = false;
     }
 
     Vector2 GetPosition() const
@@ -82,6 +91,11 @@ public:
         return active;
     }
 
+    bool IsBoostUsed() const
+    {
+        return boostUsed;
+    }
+
     void SetPosition(Vector2 p)
     {
         position = p;
@@ -91,6 +105,7 @@ public:
     {
         velocity = speed;
         flying = true;
+        boostUsed = false;
     }
 
     void Update(float dt, float gravity)
@@ -104,9 +119,22 @@ public:
         }
     }
 
+    // Increase speed once per shot
+    void Boost(float multiplier)
+    {
+        if (flying && active && !boostUsed)
+        {
+            velocity.x *= multiplier;
+            velocity.y *= multiplier;
+
+            boostUsed = true;
+        }
+    }
+
     void Stop()
     {
         velocity = { 0, 0 };
+
         flying = false;
         active = false;
     }
@@ -115,8 +143,10 @@ public:
     {
         position = start;
         velocity = { 0, 0 };
+
         flying = false;
         active = true;
+        boostUsed = false;
     }
 
     void Draw() const override
@@ -124,8 +154,16 @@ public:
         if (!active)
             return;
 
+        // Change color after using boost
+        Color birdColor = RED;
+
+        if (boostUsed)
+        {
+            birdColor = ORANGE;
+        }
+
         // Body
-        DrawCircleV(position, radius, RED);
+        DrawCircleV(position, radius, birdColor);
 
         DrawCircleLines(
             (int)position.x,
@@ -175,7 +213,7 @@ public:
             { position.x + 17, position.y },
             { position.x + 17, position.y + 12 },
             { position.x + 34, position.y + 6 },
-            ORANGE);
+            YELLOW);
     }
 };
 
@@ -281,6 +319,7 @@ public:
 
     void Draw(const Bird& bird) const
     {
+        // Wooden slingshot
         DrawLineEx(
             { anchor.x, anchor.y + 120 },
             { anchor.x, anchor.y + 25 },
@@ -296,6 +335,7 @@ public:
             { anchor.x + 25, anchor.y - 20 },
             15, BROWN);
 
+        // Rubber bands
         if (!bird.IsFlying() && bird.IsActive())
         {
             DrawLineEx(
@@ -513,7 +553,7 @@ public:
         }
     }
 
-    // Check collision and return points
+    // Collision and scoring
     int CheckCollision(const Bird& bird)
     {
         for (GameObject* object : objects)
@@ -528,7 +568,6 @@ public:
                 block->CheckHit(bird))
             {
                 block->Destroy();
-
                 return 10;
             }
 
@@ -539,7 +578,6 @@ public:
                 target->CheckHit(bird))
             {
                 target->Destroy();
-
                 return 100;
             }
         }
@@ -594,7 +632,7 @@ public:
     }
 };
 
-// Main Game class
+// Game class
 class Game
 {
 private:
@@ -640,7 +678,7 @@ public:
         previousState = AIMING;
     }
 
-    // End the current attempt
+    // End the current shot
     void EndShot()
     {
         bird.Stop();
@@ -664,14 +702,14 @@ public:
 
     void Update(float dt)
     {
-        // Restart the game
+        // Restart
         if (IsKeyPressed(KEY_R))
         {
             Reset();
             return;
         }
 
-        // Start screen
+        // Start game
         if (state == TITLE)
         {
             if (IsKeyPressed(KEY_ENTER))
@@ -728,13 +766,19 @@ public:
         // Bird flight
         if (state == FLYING)
         {
+            // Stage 2: Speed Boost
+            if (IsKeyPressed(KEY_SPACE))
+            {
+                bird.Boost(config.boostMultiplier);
+            }
+
             shotTime += dt;
 
             // Small steps for collision detection
-            for (int i = 0; i < 4; i++)
+            for (int i = 0; i < 8; i++)
             {
                 bird.Update(
-                    dt / 4.0f,
+                    dt / 8.0f,
                     config.gravity);
 
                 int points =
@@ -769,7 +813,7 @@ public:
         }
     }
 
-    // Draw the background
+    // Background
     void DrawBackground() const
     {
         ClearBackground(SKYBLUE);
@@ -823,25 +867,44 @@ public:
             "CRAZY BIRD CHALLENGE",
             15, 35, MAROON);
 
-        // Game information
+        // Score
         DrawText(
             TextFormat("Score: %i", score),
             20, 70, 24, DARKBLUE);
 
+        // Attempts
         DrawText(
             TextFormat("Attempts: %i", attempts),
             410, 70, 24, DARKBLUE);
 
+        // Remaining targets
         DrawText(
             TextFormat("Targets Left: %i",
                 level.GetTargetsLeft()),
             750, 70, 22, DARKBLUE);
 
         DrawText(
-            "Checkpoint 2",
+            "Checkpoint 3",
             20, 105, 18, DARKBLUE);
 
-        // Draw game objects
+        // Special ability status
+        if (state != WIN && state != LOSE)
+        {
+            if (bird.IsBoostUsed())
+            {
+                DrawText(
+                    "Boost: Used",
+                    410, 105, 20, MAROON);
+            }
+            else
+            {
+                DrawText(
+                    "Boost: Ready",
+                    410, 105, 20, DARKGREEN);
+            }
+        }
+
+        // Game objects
         slingshot.Draw(bird);
         level.Draw();
         bird.Draw();
@@ -855,28 +918,36 @@ public:
             "P: Pause   R: Restart   ESC: Exit",
             20, 575, 18, WHITE);
 
+        DrawText(
+            "SPACE: Speed Boost",
+            720, 550, 18, WHITE);
+
         // Title screen
         if (state == TITLE)
         {
             DrawRectangle(
-                230, 180, 540, 240,
+                230, 180, 540, 250,
                 Fade(BLACK, 0.85f));
 
             DrawCenteredText(
                 "CRAZY BIRD CHALLENGE",
-                210, 30, YELLOW);
+                200, 30, YELLOW);
 
             DrawCenteredText(
                 "Destroy all three targets!",
-                270, 24, WHITE);
+                250, 24, WHITE);
 
             DrawCenteredText(
                 "You have three attempts",
-                310, 22, WHITE);
+                290, 22, WHITE);
+
+            DrawCenteredText(
+                "SPACE: Boost once per shot",
+                330, 20, ORANGE);
 
             DrawCenteredText(
                 "Press ENTER to Start",
-                365, 25, LIME);
+                380, 25, LIME);
         }
 
         // Pause screen
