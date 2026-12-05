@@ -1,10 +1,11 @@
 
 #include "raylib.h"
-#include <iostream>
 #include <vector>
 #include <cmath>
 
 using namespace std;
+
+// Crazy Bird Challenge - Checkpoint 2
 
 // Game settings
 struct GameConfig
@@ -12,17 +13,27 @@ struct GameConfig
     int width = 1000;
     int height = 600;
     int groundY = 530;
+    int maxAttempts = 3;
 
     float gravity = 450.0f;
     float launchStrength = 8.0f;
     float maxPull = 100.0f;
     float birdRadius = 22.0f;
     float shotTimeout = 5.0f;
-
-    int maxAttempts = 3;
 };
 
-// Abstract parent class
+// Game states
+enum GameState
+{
+    TITLE,
+    AIMING,
+    FLYING,
+    PAUSED,
+    WIN,
+    LOSE
+};
+
+// Abstract base class
 class GameObject
 {
 public:
@@ -39,6 +50,7 @@ private:
     Vector2 velocity;
     float radius;
     bool flying;
+    bool active;
 
 public:
     Bird(Vector2 start, float r)
@@ -47,6 +59,7 @@ public:
         velocity = { 0, 0 };
         radius = r;
         flying = false;
+        active = true;
     }
 
     Vector2 GetPosition() const
@@ -66,7 +79,7 @@ public:
 
     bool IsActive() const override
     {
-        return true;
+        return active;
     }
 
     void SetPosition(Vector2 p)
@@ -91,15 +104,26 @@ public:
         }
     }
 
+    void Stop()
+    {
+        velocity = { 0, 0 };
+        flying = false;
+        active = false;
+    }
+
     void Reset(Vector2 start)
     {
         position = start;
         velocity = { 0, 0 };
         flying = false;
+        active = true;
     }
 
     void Draw() const override
     {
+        if (!active)
+            return;
+
         // Body
         DrawCircleV(position, radius, RED);
 
@@ -176,11 +200,12 @@ public:
 
     bool Update(Bird& bird, const GameConfig& config)
     {
-        if (bird.IsFlying())
+        if (bird.IsFlying() || !bird.IsActive())
             return false;
 
         Vector2 mouse = GetMousePosition();
 
+        // Select the bird
         if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
         {
             if (CheckCollisionPointCircle(
@@ -199,6 +224,7 @@ public:
             pull.x = mouse.x - anchor.x;
             pull.y = mouse.y - anchor.y;
 
+            // Pull backwards
             if (pull.x > 0)
                 pull.x = 0;
 
@@ -218,6 +244,7 @@ public:
                 anchor.y + pull.y
                 });
 
+            // Release the bird
             if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT))
             {
                 dragging = false;
@@ -242,6 +269,11 @@ public:
 
                 return true;
             }
+            else if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT))
+            {
+                dragging = false;
+                bird.Reset(anchor);
+            }
         }
 
         return false;
@@ -264,7 +296,7 @@ public:
             { anchor.x + 25, anchor.y - 20 },
             15, BROWN);
 
-        if (!bird.IsFlying())
+        if (!bird.IsFlying() && bird.IsActive())
         {
             DrawLineEx(
                 { anchor.x - 25, anchor.y - 20 },
@@ -469,10 +501,10 @@ public:
         objects.push_back(new Target(910, 365));
     }
 
-    // Prevent copying owned pointers
     Level(const Level&) = delete;
     Level& operator=(const Level&) = delete;
 
+    // Delete allocated objects
     ~Level()
     {
         for (GameObject* object : objects)
@@ -481,20 +513,23 @@ public:
         }
     }
 
-    bool CheckCollision(const Bird& bird)
+    // Check collision and return points
+    int CheckCollision(const Bird& bird)
     {
         for (GameObject* object : objects)
         {
             if (!object->IsActive())
                 continue;
 
-            Block* block = dynamic_cast<Block*>(object);
+            Block* block =
+                dynamic_cast<Block*>(object);
 
             if (block != nullptr &&
                 block->CheckHit(bird))
             {
                 block->Destroy();
-                return true;
+
+                return 10;
             }
 
             Target* target =
@@ -504,11 +539,12 @@ public:
                 target->CheckHit(bird))
             {
                 target->Destroy();
-                return true;
+
+                return 100;
             }
         }
 
-        return false;
+        return 0;
     }
 
     int GetTargetsLeft() const
@@ -534,7 +570,8 @@ public:
     {
         for (GameObject* object : objects)
         {
-            Block* block = dynamic_cast<Block*>(object);
+            Block* block =
+                dynamic_cast<Block*>(object);
 
             if (block != nullptr)
                 block->Reset();
@@ -557,38 +594,356 @@ public:
     }
 };
 
-// Background
-void DrawBackground(const GameConfig& config)
+// Main Game class
+class Game
 {
-    ClearBackground(SKYBLUE);
+private:
+    GameConfig config;
+    Vector2 anchor;
 
-    // Sun
-    DrawCircle(900, 100, 45, GOLD);
+    Bird bird;
+    Slingshot slingshot;
+    Level level;
 
-    // Clouds
-    DrawCircle(300, 120, 30, WHITE);
-    DrawCircle(340, 105, 40, WHITE);
-    DrawCircle(380, 120, 30, WHITE);
+    int score;
+    int attempts;
+    float shotTime;
 
-    DrawCircle(600, 140, 30, WHITE);
-    DrawCircle(640, 125, 40, WHITE);
-    DrawCircle(680, 140, 30, WHITE);
+    GameState state;
+    GameState previousState;
 
-    // Hills
-    DrawCircle(100, 550, 130, LIME);
-    DrawCircle(350, 570, 150, GREEN);
-    DrawCircle(650, 560, 140, LIME);
-    DrawCircle(950, 570, 150, GREEN);
+public:
+    Game()
+        : anchor{ 180, 410 },
+        bird(anchor, config.birdRadius),
+        slingshot(anchor)
+    {
+        score = 0;
+        attempts = config.maxAttempts;
+        shotTime = 0;
 
-    // Ground
-    DrawRectangle(
-        0, config.groundY,
-        config.width, 70, BROWN);
+        state = TITLE;
+        previousState = AIMING;
+    }
 
-    DrawRectangle(
-        0, config.groundY,
-        config.width, 12, DARKGREEN);
-}
+    void Reset()
+    {
+        score = 0;
+        attempts = config.maxAttempts;
+        shotTime = 0;
+
+        bird.Reset(anchor);
+        slingshot.Reset();
+        level.Reset();
+
+        state = TITLE;
+        previousState = AIMING;
+    }
+
+    // End the current attempt
+    void EndShot()
+    {
+        bird.Stop();
+        slingshot.Reset();
+        shotTime = 0;
+
+        if (level.GetTargetsLeft() == 0)
+        {
+            state = WIN;
+        }
+        else if (attempts == 0)
+        {
+            state = LOSE;
+        }
+        else
+        {
+            bird.Reset(anchor);
+            state = AIMING;
+        }
+    }
+
+    void Update(float dt)
+    {
+        // Restart the game
+        if (IsKeyPressed(KEY_R))
+        {
+            Reset();
+            return;
+        }
+
+        // Start screen
+        if (state == TITLE)
+        {
+            if (IsKeyPressed(KEY_ENTER))
+            {
+                state = AIMING;
+            }
+
+            return;
+        }
+
+        // Pause and resume
+        if (IsKeyPressed(KEY_P))
+        {
+            if (state == PAUSED)
+            {
+                state = previousState;
+                return;
+            }
+            else if (state == AIMING ||
+                state == FLYING)
+            {
+                previousState = state;
+
+                if (state == AIMING)
+                {
+                    bird.Reset(anchor);
+                    slingshot.Reset();
+                }
+
+                state = PAUSED;
+                return;
+            }
+        }
+
+        if (state == PAUSED ||
+            state == WIN ||
+            state == LOSE)
+        {
+            return;
+        }
+
+        // Aim and launch
+        if (state == AIMING)
+        {
+            if (attempts > 0 &&
+                slingshot.Update(bird, config))
+            {
+                attempts--;
+                shotTime = 0;
+                state = FLYING;
+            }
+        }
+
+        // Bird flight
+        if (state == FLYING)
+        {
+            shotTime += dt;
+
+            // Small steps for collision detection
+            for (int i = 0; i < 4; i++)
+            {
+                bird.Update(
+                    dt / 4.0f,
+                    config.gravity);
+
+                int points =
+                    level.CheckCollision(bird);
+
+                if (points > 0)
+                {
+                    score += points;
+                    EndShot();
+                    return;
+                }
+
+                Vector2 p = bird.GetPosition();
+                float r = bird.GetRadius();
+
+                // Ground or screen boundary
+                if (p.y + r >= config.groundY ||
+                    p.x - r > config.width ||
+                    p.x + r < 0 ||
+                    p.y + r < 0)
+                {
+                    EndShot();
+                    return;
+                }
+            }
+
+            // Flight timeout
+            if (shotTime >= config.shotTimeout)
+            {
+                EndShot();
+            }
+        }
+    }
+
+    // Draw the background
+    void DrawBackground() const
+    {
+        ClearBackground(SKYBLUE);
+
+        // Sun
+        DrawCircle(900, 140, 45, GOLD);
+
+        // Clouds
+        DrawCircle(300, 120, 30, WHITE);
+        DrawCircle(340, 105, 40, WHITE);
+        DrawCircle(380, 120, 30, WHITE);
+
+        DrawCircle(600, 140, 30, WHITE);
+        DrawCircle(640, 125, 40, WHITE);
+        DrawCircle(680, 140, 30, WHITE);
+
+        // Hills
+        DrawCircle(100, 550, 130, LIME);
+        DrawCircle(350, 570, 150, GREEN);
+        DrawCircle(650, 560, 140, LIME);
+        DrawCircle(950, 570, 150, GREEN);
+
+        // Ground
+        DrawRectangle(
+            0, config.groundY,
+            config.width, 70, BROWN);
+
+        DrawRectangle(
+            0, config.groundY,
+            config.width, 12, DARKGREEN);
+    }
+
+    void DrawCenteredText(
+        const char* text,
+        int y,
+        int size,
+        Color color) const
+    {
+        int x = (config.width -
+            MeasureText(text, size)) / 2;
+
+        DrawText(text, x, y, size, color);
+    }
+
+    void Draw() const
+    {
+        DrawBackground();
+
+        // Game title
+        DrawCenteredText(
+            "CRAZY BIRD CHALLENGE",
+            15, 35, MAROON);
+
+        // Game information
+        DrawText(
+            TextFormat("Score: %i", score),
+            20, 70, 24, DARKBLUE);
+
+        DrawText(
+            TextFormat("Attempts: %i", attempts),
+            410, 70, 24, DARKBLUE);
+
+        DrawText(
+            TextFormat("Targets Left: %i",
+                level.GetTargetsLeft()),
+            750, 70, 22, DARKBLUE);
+
+        DrawText(
+            "Checkpoint 2",
+            20, 105, 18, DARKBLUE);
+
+        // Draw game objects
+        slingshot.Draw(bird);
+        level.Draw();
+        bird.Draw();
+
+        // Controls
+        DrawText(
+            "Mouse: Drag and Release",
+            20, 550, 18, WHITE);
+
+        DrawText(
+            "P: Pause   R: Restart   ESC: Exit",
+            20, 575, 18, WHITE);
+
+        // Title screen
+        if (state == TITLE)
+        {
+            DrawRectangle(
+                230, 180, 540, 240,
+                Fade(BLACK, 0.85f));
+
+            DrawCenteredText(
+                "CRAZY BIRD CHALLENGE",
+                210, 30, YELLOW);
+
+            DrawCenteredText(
+                "Destroy all three targets!",
+                270, 24, WHITE);
+
+            DrawCenteredText(
+                "You have three attempts",
+                310, 22, WHITE);
+
+            DrawCenteredText(
+                "Press ENTER to Start",
+                365, 25, LIME);
+        }
+
+        // Pause screen
+        else if (state == PAUSED)
+        {
+            DrawRectangle(
+                300, 200, 400, 180,
+                Fade(BLACK, 0.85f));
+
+            DrawCenteredText(
+                "PAUSED",
+                230, 40, YELLOW);
+
+            DrawCenteredText(
+                "Press P to Resume",
+                310, 25, WHITE);
+        }
+
+        // Win screen
+        else if (state == WIN)
+        {
+            DrawRectangle(
+                270, 180, 460, 240,
+                Fade(BLACK, 0.85f));
+
+            DrawCenteredText(
+                "YOU WIN!",
+                210, 45, LIME);
+
+            DrawCenteredText(
+                "All targets destroyed!",
+                275, 24, WHITE);
+
+            DrawCenteredText(
+                TextFormat("Final Score: %i", score),
+                320, 25, YELLOW);
+
+            DrawCenteredText(
+                "Press R to Restart",
+                370, 22, WHITE);
+        }
+
+        // Lose screen
+        else if (state == LOSE)
+        {
+            DrawRectangle(
+                270, 180, 460, 240,
+                Fade(BLACK, 0.85f));
+
+            DrawCenteredText(
+                "GAME OVER",
+                210, 45, RED);
+
+            DrawCenteredText(
+                "No attempts left!",
+                275, 24, WHITE);
+
+            DrawCenteredText(
+                TextFormat("Final Score: %i", score),
+                320, 25, YELLOW);
+
+            DrawCenteredText(
+                "Press R to Try Again",
+                370, 22, WHITE);
+        }
+    }
+};
 
 // Main function
 int main()
@@ -602,97 +957,17 @@ int main()
 
     SetTargetFPS(60);
 
-    Vector2 anchor = { 180, 410 };
-
-    Bird bird(anchor, config.birdRadius);
-    Slingshot slingshot(anchor);
-    Level level;
-
-    float shotTime = 0.0f;
+    Game game;
 
     while (!WindowShouldClose())
     {
         float dt = GetFrameTime();
 
-        // Aim and launch
-        if (slingshot.Update(bird, config))
-            shotTime = 0;
-
-        // Flight and collision
-        if (bird.IsFlying())
-        {
-            shotTime += dt;
-
-            bool hit = false;
-
-            // Small steps for better collision detection
-            for (int i = 0; i < 4; i++)
-            {
-                bird.Update(dt / 4.0f, config.gravity);
-
-                if (level.CheckCollision(bird))
-                {
-                    hit = true;
-                    break;
-                }
-
-                Vector2 p = bird.GetPosition();
-
-                if (p.y + bird.GetRadius() >= config.groundY ||
-                    p.x - bird.GetRadius() > config.width ||
-                    p.x + bird.GetRadius() < 0 ||
-                    p.y + bird.GetRadius() < 0)
-                {
-                    hit = true;
-                    break;
-                }
-            }
-
-            if (hit || shotTime >= config.shotTimeout)
-            {
-                bird.Reset(anchor);
-                slingshot.Reset();
-                shotTime = 0;
-            }
-        }
-
-        // Reset the level
-        if (IsKeyPressed(KEY_R))
-        {
-            bird.Reset(anchor);
-            slingshot.Reset();
-            level.Reset();
-            shotTime = 0;
-        }
+        game.Update(dt);
 
         BeginDrawing();
 
-        DrawBackground(config);
-
-        DrawText(
-            "CRAZY BIRD CHALLENGE",
-            260, 15, 35, MAROON);
-
-        DrawText(
-            "Checkpoint 1",
-            20, 70, 22, DARKBLUE);
-
-        DrawText(
-            TextFormat("Targets Left: %i",
-                level.GetTargetsLeft()),
-            750, 70, 22, DARKBLUE);
-
-        slingshot.Draw(bird);
-        level.Draw();
-        bird.Draw();
-
-        DrawText(
-            "Mouse: Drag and Release",
-            20, 550, 18, WHITE);
-
-        DrawText(
-            "R: Reset   ESC: Exit",
-            20, 575, 18, WHITE);
+        game.Draw();
 
         EndDrawing();
     }
